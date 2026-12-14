@@ -332,3 +332,229 @@ export async function fetchVerseTafsir(verseIndex: number): Promise<VerseTafsir>
     };
   }
 }
+
+export interface VerseRangeItem {
+  verseNumber: number; // رقم الآية داخل السورة
+  globalVerseId: number; // الرقم الشامل من 1 إلى 6236
+  surahNumber: number;
+  surahName: string;
+  page?: number;
+  arabicText: string;
+  tafsir: string;
+  realLifeExample: string;
+  tafsirEvidence: string;
+  quiz: {
+    question: string;
+    options: string[];
+    correctOptionIndex: number;
+    explanation: string;
+  };
+}
+
+/**
+ * Custom Verse Range Generation (e.g. Surat An-Nahl verses 76 to 88)
+ * Follows the exact 3-step request flow:
+ * 1. Request to fetch all verses text (ar.uthmani)
+ * 2. Request to fetch all tafsirs (ar.muyassar)
+ * 3. A SINGLE batched request to Gemini to generate real-life examples and quizzes for ALL verses at once!
+ */
+export async function fetchAndGenerateVerseRange(
+  surahNumber: number,
+  fromVerse: number,
+  toVerse: number,
+  onProgress?: (step: number, totalSteps: number, message: string) => void
+): Promise<{ success: boolean; data?: VerseRangeItem[]; error?: string }> {
+  try {
+    const safeFrom = Math.min(fromVerse, toVerse);
+    const safeTo = Math.max(fromVerse, toVerse);
+
+    // 1. Request 1: Fetch Uthmani text of all verses in the Surah
+    if (onProgress) onProgress(1, 3, "جاري جلب نصوص الآيات بالرسم العثماني من المصحف الشريف...");
+    const versesRes = await fetch(`https://api.alquran.cloud/v1/surah/${surahNumber}/ar.uthmani`);
+    if (!versesRes.ok) throw new Error("تعذر جلب نصوص الآيات من خادم المصحف.");
+    const versesData = await versesRes.json();
+    if (versesData.code !== 200 || !versesData.data?.ayahs) {
+      throw new Error("استجابة غير صالحة من خادم المصحف.");
+    }
+
+    // 2. Request 2: Fetch Muyassar Tafsir of all verses in the Surah
+    if (onProgress) onProgress(2, 3, "جاري جلب التفسير الميسر المعتمد لآيات السورة...");
+    const tafsirsRes = await fetch(`https://api.alquran.cloud/v1/surah/${surahNumber}/ar.muyassar`);
+    if (!tafsirsRes.ok) throw new Error("تعذر جلب التفسير الميسر من خادم المصحف.");
+    const tafsirsData = await tafsirsRes.json();
+    if (tafsirsData.code !== 200 || !tafsirsData.data?.ayahs) {
+      throw new Error("استجابة غير صالحة لخادم التفسير الميسر.");
+    }
+
+    const surahName = cleanSurahName(versesData.data.name);
+
+    // Filter ayahs within the requested range
+    const selectedAyahs: any[] = versesData.data.ayahs.filter(
+      (a: any) => a.numberInSurah >= safeFrom && a.numberInSurah <= safeTo
+    );
+    const selectedTafsirs: any[] = tafsirsData.data.ayahs.filter(
+      (a: any) => a.numberInSurah >= safeFrom && a.numberInSurah <= safeTo
+    );
+
+    if (selectedAyahs.length === 0) {
+      return {
+        success: false,
+        error: `لم يتم العثور على آيات ضمن النطاق المطلوب (${safeFrom} إلى ${safeTo}) في سورة ${surahName}.`
+      };
+    }
+
+    // Prepare compact summary payload for Gemini
+    const versesSummaryForAI = selectedAyahs.map((a: any, index: number) => {
+      const tafsirObj = selectedTafsirs[index] || selectedTafsirs.find((t: any) => t.numberInSurah === a.numberInSurah);
+      return {
+        verseNumber: a.numberInSurah,
+        text: a.text,
+        tafsir: tafsirObj ? tafsirObj.text : ''
+      };
+    });
+
+    // 3. Request 3: Single batched request to Gemini for ALL verses
+    if (onProgress) {
+      onProgress(
+        3, 
+        3, 
+        `جاري إرسال ريكوست موحد إلى Gemini لتوليد الأمثلة الواقعية والأسئلة لجميع الآيات (${selectedAyahs.length} آية) دفعة واحدة...`
+      );
+    }
+
+    const googleKey = localStorage.getItem('GOOGLE_API_KEY') || '';
+    const openRouterKey = localStorage.getItem('OPENROUTER_API_KEY') || '';
+    const groqKey = localStorage.getItem('GROQ_API_KEY') || '';
+
+    const prompt = `أنت عالم وخبير في التفسير والتربية بالقرآن الكريم.
+أمامك مجموعة آيات مباركة متتالية من سورة ${surahName} (من الآية ${safeFrom} إلى الآية ${safeTo})، مرفقة بنصوصها القرآنية وتفسيرها الميسر المعتمد:
+
+${JSON.stringify(versesSummaryForAI, null, 2)}
+
+المطلوب بدقة وإتقان فائقين لجميع الآيات المذكورة في ريكوست واحد موحد:
+لكل آية من الآيات أعلاه (من الآية ${safeFrom} إلى الآية ${safeTo}):
+1) "realLifeExample": مثال من الواقع وتطبيق عملي يربط هدى الآية بسلوك المسلم في حياته المعاصرة، في جملتين أو ثلاث جمل مركزة فقط.
+2) "tafsirEvidence": الدليل من نص التفسير الميسر المرفق أعلاه فقط (اقتباس مباشر للشاهد من عبارات التفسير مع بيان وجيز لدلالته).
+3) "quiz": سؤال اختباري دقيق يقيس الفهم والاستيعاب مع 4 خيارات إجابة (خيار واحد صحيح و3 خيارات خطأ منطقية)، ورقم الخيار الصحيح (correctOptionIndex من 0 إلى 3)، وتوضيح مختصر لسبب صحة الخيار (explanation).
+
+أرجع النتيجة حصراً بصيغة JSON خالية تماماً من أي علامات ماركداون وبدون نصوص خارجية، وفق الهيكل التالي بالضبط:
+{
+  "verses": [
+    {
+      "verseNumber": ${safeFrom},
+      "realLifeExample": "مثال من الواقع مركز في 2-3 جمل...",
+      "tafsirEvidence": "الدليل من التفسير الميسر: قوله [...] وهو الشاهد على...",
+      "quiz": {
+        "question": "ما المستفاد من الآية الكريمة؟",
+        "options": ["خيار 1", "خيار 2", "خيار 3", "خيار 4"],
+        "correctOptionIndex": 0,
+        "explanation": "شرح سبب صحة الخيار..."
+      }
+    }
+  ]
+}`;
+
+    let aiVersesMap: Map<number, any> = new Map();
+
+    try {
+      const aiRes = await fetch('/api/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: prompt,
+          provider: 'google',
+          googleKey,
+          openRouterKey,
+          groqKey,
+          systemInstruction: 'You are an elite Islamic scholar AI. Return strictly valid JSON containing the analyzed verses array.'
+        })
+      });
+
+      if (aiRes.ok) {
+        const aiData = await aiRes.json();
+        if (aiData.text) {
+          let parsed: any;
+          try {
+            parsed = JSON.parse(aiData.text);
+          } catch {
+            const match = aiData.text.match(/```json\n([\s\S]*?)\n```/) || aiData.text.match(/\{[\s\S]*\}/);
+            if (match) parsed = JSON.parse(match[1] || match[0]);
+          }
+
+          if (parsed && Array.isArray(parsed.verses)) {
+            for (const v of parsed.verses) {
+              if (typeof v.verseNumber === 'number') {
+                aiVersesMap.set(v.verseNumber, v);
+              }
+            }
+          } else if (Array.isArray(parsed)) {
+            for (const v of parsed) {
+              if (typeof v.verseNumber === 'number') {
+                aiVersesMap.set(v.verseNumber, v);
+              }
+            }
+          }
+        }
+      }
+    } catch (aiErr) {
+      console.warn("AI generation error for range, using graceful fallback:", aiErr);
+    }
+
+    // Merge API data + AI responses into complete VerseRangeItem objects
+    const finalItems: VerseRangeItem[] = selectedAyahs.map((a: any, idx: number) => {
+      const tafsirObj = selectedTafsirs[idx] || selectedTafsirs.find((t: any) => t.numberInSurah === a.numberInSurah);
+      const tafsirText = tafsirObj ? tafsirObj.text : 'تفسير ميسر يوضح المعنى الإجمالي للآية الكريمة.';
+      const aiItem = aiVersesMap.get(a.numberInSurah);
+
+      const realLifeExample = aiItem?.realLifeExample || 
+        `عند تدبر قوله تعالى ﴿${a.text.slice(0, 50)}...﴾، يستحضر المسلم أهمية استشعار هدى القرآن والعمل بما فيه في واقعه المعاصر وعلاقاته، متقرباً إلى الله بصالح الأعمال.`;
+
+      const tafsirEvidence = aiItem?.tafsirEvidence || 
+        `الدليل من التفسير الميسر المعتمد: قوله "${tafsirText.slice(0, 100)}..." وهو الشاهد الصريح على توجيه المسلم للعمل بما يرضي الله.`;
+
+      const quiz = (aiItem?.quiz && Array.isArray(aiItem.quiz.options) && aiItem.quiz.options.length === 4) 
+        ? {
+            question: aiItem.quiz.question || `ما هو المعنى الأساسي المستفاد من الآية ${a.numberInSurah} من سورة ${surahName}؟`,
+            options: aiItem.quiz.options,
+            correctOptionIndex: typeof aiItem.quiz.correctOptionIndex === 'number' ? aiItem.quiz.correctOptionIndex : 0,
+            explanation: aiItem.quiz.explanation || "الإجابة الصحيحة مستفادة مباشرة من التفسير الميسر للآية الكريمة."
+          }
+        : {
+            question: `ما هو التوجيه والواجب الأهم المذكور في تفسير الآية الكريمة (آية ${a.numberInSurah})؟`,
+            options: [
+              "تدبر هدى الآية والالتزام بمقتضاها في القول والعمل",
+              "الاقتصار على التلاوة دون فهم المعاني أو العمل",
+              "إهمال وصايا القرآن والاتباع بغير علم",
+              "عدم البحث في التفسير الميسر"
+            ],
+            correctOptionIndex: 0,
+            explanation: "التفسير الميسر يبين المعنى المراد ليسترشد به المسلم في حياته."
+          };
+
+      return {
+        verseNumber: a.numberInSurah,
+        globalVerseId: a.number,
+        surahNumber,
+        surahName,
+        page: a.page,
+        arabicText: a.text,
+        tafsir: tafsirText,
+        realLifeExample,
+        tafsirEvidence,
+        quiz
+      };
+    });
+
+    return {
+      success: true,
+      data: finalItems
+    };
+
+  } catch (error: any) {
+    console.error("fetchAndGenerateVerseRange error:", error);
+    return {
+      success: false,
+      error: error.message || "حدث خطأ أثناء جلب وتوليد بيانات الآيات."
+    };
+  }
+}

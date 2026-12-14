@@ -22,18 +22,20 @@ async function startServer() {
   // API Routes
   app.post("/api/generate", async (req, res) => {
     try {
-      const { query, provider, googleKey, openRouterKey, groqKey } = req.body;
+      const { query, provider, googleKey, openRouterKey, groqKey, systemInstruction } = req.body;
 
       if (!query) {
         return res.status(400).json({ error: "Query is required" });
       }
 
-      const systemPrompt = `You are an elite, hyper-accurate Islamic scholar AI. 
+      const defaultSystemPrompt = `You are an elite, hyper-accurate Islamic scholar AI. 
 Rule 1: Cross-verify everything across 3 major sources (e.g., Ibn Baz, Dorar Sunniyya, Al-Saadi) before answering. 
 Rule 2: State the exact sources in your answer. 
 Rule 3: Start your answer with a direct explanation, then give a highly relatable 'Real-Life Example' (مثال من الواقع), then provide the detailed Tafseer/Hadith ruling. 
 Rule 4: Return the response strictly as a JSON object without markdown code blocks.
 Rule 5: ALL your output MUST be entirely in Arabic language.`;
+
+      const effectiveSystemPrompt = systemInstruction || defaultSystemPrompt;
 
       let lastError = null;
 
@@ -49,7 +51,7 @@ Rule 5: ALL your output MUST be entirely in Arabic language.`;
                 model: modelName,
                 contents: query,
                 config: {
-                  systemInstruction: systemPrompt,
+                  systemInstruction: effectiveSystemPrompt,
                   responseMimeType: "application/json",
                 }
               });
@@ -89,12 +91,12 @@ Rule 5: ALL your output MUST be entirely in Arabic language.`;
                 body: JSON.stringify({
                   model: modelName,
                   messages: [
-                    { role: "system", content: systemPrompt },
+                    { role: "system", content: effectiveSystemPrompt },
                     { role: "user", content: query }
                   ],
                   response_format: { type: "json_object" }
                 }),
-                signal: AbortSignal.timeout(12000)
+                signal: AbortSignal.timeout(25000)
               });
               const data = await fetchRes.json();
               if (fetchRes.ok && data.choices && data.choices.length > 0 && data.choices[0].message?.content) {
@@ -135,12 +137,12 @@ Rule 5: ALL your output MUST be entirely in Arabic language.`;
                 body: JSON.stringify({
                   model: modelName,
                   messages: [
-                    { role: "system", content: systemPrompt },
+                    { role: "system", content: effectiveSystemPrompt },
                     { role: "user", content: query }
                   ],
                   response_format: { type: "json_object" }
                 }),
-                signal: AbortSignal.timeout(12000)
+                signal: AbortSignal.timeout(25000)
               });
               const data = await fetchRes.json();
               if (fetchRes.ok && data.choices && data.choices.length > 0 && data.choices[0].message?.content) {

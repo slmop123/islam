@@ -25,15 +25,23 @@ import {
   X,
   ArrowRight,
   Hash,
-  Bookmark
+  Bookmark,
+  Layers,
+  Sliders,
+  Check,
+  ChevronLeft,
+  ExternalLink
 } from 'lucide-react';
+import confetti from 'canvas-confetti';
 import { 
   VerseTafsir, 
   QuizData,
+  VerseRangeItem,
   TOTAL_QURAN_VERSES, 
   TOTAL_MADINAH_PAGES,
   DAILY_GOAL_VERSES, 
   fetchVerseTafsir,
+  fetchAndGenerateVerseRange,
   generateQuizWithCascade
 } from './data/quranTafsirData';
 import { 
@@ -45,6 +53,7 @@ import {
 import {
   isVerseSaved,
   saveTafsir,
+  saveMultipleTafsirs,
   removeSavedTafsir
 } from './data/savedTafsirStorage';
 
@@ -159,7 +168,178 @@ export default function TafsirPage() {
         setVerseStage('card');
       }
     }
+
+    const modeParam = searchParams.get('mode');
+    if (modeParam === 'range') {
+      setActiveTabMode('range');
+      const sParam = searchParams.get('surah');
+      const fParam = searchParams.get('from');
+      const tParam = searchParams.get('to');
+      if (sParam) setRangeSurahNumber(parseInt(sParam, 10) || 16);
+      if (fParam) setRangeFromVerse(parseInt(fParam, 10) || 76);
+      if (tParam) setRangeToVerse(parseInt(tParam, 10) || 88);
+    }
   }, [searchParams]);
+
+  // Mode Switcher: 'daily' | 'range'
+  const [activeTabMode, setActiveTabMode] = useState<'daily' | 'range'>('daily');
+
+  // Custom Range State (Surah An-Nahl 76 to 88 by default as requested by user)
+  const [rangeSurahNumber, setRangeSurahNumber] = useState<number>(16);
+  const [rangeFromVerse, setRangeFromVerse] = useState<number>(76);
+  const [rangeToVerse, setRangeToVerse] = useState<number>(88);
+
+  const [isRangeLoading, setIsRangeLoading] = useState<boolean>(false);
+  const [rangeProgressStep, setRangeProgressStep] = useState<number>(0);
+  const [rangeProgressTotal, setRangeProgressTotal] = useState<number>(3);
+  const [rangeProgressMsg, setRangeProgressMsg] = useState<string>('');
+  const [rangeErrorMsg, setRangeErrorMsg] = useState<string | null>(null);
+
+  const [rangeVerses, setRangeVerses] = useState<VerseRangeItem[] | null>(null);
+  const [rangeViewMode, setRangeViewMode] = useState<'cards' | 'list'>('cards');
+  const [rangeActiveIndex, setRangeActiveIndex] = useState<number>(0);
+  const [rangeUserAnswers, setRangeUserAnswers] = useState<Record<number, number>>({});
+  const [rangeShowEvidenceMap, setRangeShowEvidenceMap] = useState<Record<number, boolean>>({});
+
+  const RANGE_PRESETS = [
+    {
+      title: "سورة النحل (٧٦ - ٨٨)",
+      surahNumber: 16,
+      from: 76,
+      to: 88,
+      tag: "مثالك المفضل: النحل 🌟"
+    },
+    {
+      title: "سورة البقرة (٢٥٥ - ٢٥٧)",
+      surahNumber: 2,
+      from: 255,
+      to: 257,
+      tag: "آية الكرسي وما بعدها"
+    },
+    {
+      title: "سورة الكهف (١ - ١٠)",
+      surahNumber: 18,
+      from: 1,
+      to: 10,
+      tag: "فواتح سورة الكهف"
+    },
+    {
+      title: "سورة الحجرات (١٠ - ١٣)",
+      surahNumber: 49,
+      from: 10,
+      to: 13,
+      tag: "الآداب والأخوة"
+    },
+    {
+      title: "سورة الملك (١ - ١٢)",
+      surahNumber: 67,
+      from: 1,
+      to: 12,
+      tag: "عظمة الملك والتدبر"
+    }
+  ];
+
+  const currentSelectedRangeSurah = QURAN_SURAHS.find(s => s.number === rangeSurahNumber) || QURAN_SURAHS[15];
+
+  const handleStartRangeGeneration = async () => {
+    setIsRangeLoading(true);
+    setRangeErrorMsg(null);
+    setRangeProgressStep(1);
+    setRangeProgressTotal(3);
+    setRangeProgressMsg("جاري الاتصال بخوادم المصحف...");
+    setRangeUserAnswers({});
+    setRangeActiveIndex(0);
+
+    const safeFrom = Math.min(rangeFromVerse, rangeToVerse);
+    const safeTo = Math.max(rangeFromVerse, rangeToVerse);
+
+    const res = await fetchAndGenerateVerseRange(
+      rangeSurahNumber,
+      safeFrom,
+      safeTo,
+      (step, total, msg) => {
+        setRangeProgressStep(step);
+        setRangeProgressTotal(total);
+        setRangeProgressMsg(msg);
+      }
+    );
+
+    setIsRangeLoading(false);
+
+    if (res.success && res.data && res.data.length > 0) {
+      setRangeVerses(res.data);
+      try {
+        confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
+      } catch {
+        // Ignore confetti if not supported
+      }
+    } else {
+      setRangeErrorMsg(res.error || "تعذر إتمام التوليد، يرجى التحقق من اتصالك والمحاولة مجدداً.");
+    }
+  };
+
+  const handleSaveAllRangeToGallery = () => {
+    if (!rangeVerses || rangeVerses.length === 0) return;
+    const itemsToSave = rangeVerses.map(v => ({
+      id: `verse-${v.globalVerseId}`,
+      verseId: v.globalVerseId,
+      surahNumber: v.surahNumber,
+      surahName: v.surahName,
+      verseNumber: v.verseNumber,
+      arabicText: v.arabicText,
+      tafsir: v.tafsir,
+      realLifeExample: v.realLifeExample,
+      tafsirEvidence: v.tafsirEvidence,
+      sources: "التفسير الميسر (مجمع الملك فهد لطباعة المصحف الشريف)",
+      savedAt: new Date().toISOString()
+    }));
+
+    saveMultipleTafsirs(itemsToSave);
+    setSaveToastMessage(`تم حفظ جميع آيات المجال (${rangeVerses.length} آية) بتفاسيرها وأمثلتها في المعرض الشخصي بنجاح! ★`);
+    setTimeout(() => setSaveToastMessage(null), 3500);
+  };
+
+  const handleSaveSingleRangeVerse = (item: VerseRangeItem) => {
+    const isSaved = isVerseSaved(item.globalVerseId);
+    if (isSaved) {
+      removeSavedTafsir(item.globalVerseId);
+      setSaveToastMessage(`تمت إزالة الآية ${item.verseNumber} من المعرض الشخصي`);
+    } else {
+      saveTafsir({
+        id: `verse-${item.globalVerseId}`,
+        verseId: item.globalVerseId,
+        surahNumber: item.surahNumber,
+        surahName: item.surahName,
+        verseNumber: item.verseNumber,
+        arabicText: item.arabicText,
+        tafsir: item.tafsir,
+        realLifeExample: item.realLifeExample,
+        tafsirEvidence: item.tafsirEvidence,
+        sources: "التفسير الميسر (مجمع الملك فهد)",
+        savedAt: new Date().toISOString()
+      });
+      setSaveToastMessage(`تم حفظ الآية ${item.verseNumber} وتفسيرها ومثالها في المعرض الشخصي ★`);
+    }
+    setTimeout(() => setSaveToastMessage(null), 3500);
+  };
+
+  const handleRangeQuizAnswer = (verseNumber: number, optionIdx: number, correctIdx: number) => {
+    setRangeUserAnswers(prev => ({ ...prev, [verseNumber]: optionIdx }));
+    if (optionIdx === correctIdx) {
+      try {
+        confetti({ particleCount: 35, spread: 50, origin: { y: 0.7 } });
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
+  const handleToggleEvidenceForRangeVerse = (verseNumber: number) => {
+    setRangeShowEvidenceMap(prev => ({
+      ...prev,
+      [verseNumber]: !prev[verseNumber]
+    }));
+  };
 
   const handleToggleSaveToGallery = () => {
     if (!currentVerse) return;
@@ -426,8 +606,45 @@ export default function TafsirPage() {
           </div>
         </motion.div>
 
-        {/* Prayer Times Division Banner: 17 verses = 17 Rak'ahs */}
-        <div className="w-full bg-gradient-to-r from-violet-950/70 via-slate-900/90 to-blue-950/70 border border-amber-500/30 rounded-2xl p-4 sm:p-5 backdrop-blur-xl shadow-xl flex flex-col gap-4">
+        {/* Mode Switcher Tabs */}
+        <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-900/80 p-2 rounded-2xl border border-white/10 backdrop-blur-xl shadow-xl">
+          <button
+            type="button"
+            onClick={() => setActiveTabMode('daily')}
+            className={`py-3.5 px-5 rounded-xl font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 transition-all cursor-pointer ${
+              activeTabMode === 'daily'
+                ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-[0_0_20px_rgba(124,58,237,0.4)] border border-violet-400/50'
+                : 'bg-white/5 text-blue-200/70 hover:bg-white/10 hover:text-white border border-transparent'
+            }`}
+          >
+            <Clock size={18} className={activeTabMode === 'daily' ? 'text-amber-300' : 'text-blue-300'} />
+            <span>الورد اليومي المنتظم (١٧ آية = ١٧ ركعة)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTabMode('range')}
+            className={`py-3.5 px-5 rounded-xl font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 transition-all cursor-pointer relative ${
+              activeTabMode === 'range'
+                ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 font-black shadow-[0_0_20px_rgba(245,158,11,0.4)] border border-amber-300'
+                : 'bg-white/5 text-blue-200/70 hover:bg-white/10 hover:text-white border border-transparent'
+            }`}
+          >
+            <Zap size={18} className={activeTabMode === 'range' ? 'text-slate-950 fill-slate-950' : 'text-amber-400'} />
+            <span className="flex items-center gap-2">
+              <span>تفسير مجال مخصص من الآيات (توليد مجمّع)</span>
+              <span className="text-[10px] bg-red-600 text-white px-2 py-0.5 rounded-full font-bold animate-pulse">
+                جديد ⚡
+              </span>
+            </span>
+          </button>
+        </div>
+
+        {/* SECTION 1: Daily 17 Verses Mode */}
+        {activeTabMode === 'daily' && (
+          <>
+            {/* Prayer Times Division Banner: 17 verses = 17 Rak'ahs */}
+            <div className="w-full bg-gradient-to-r from-violet-950/70 via-slate-900/90 to-blue-950/70 border border-amber-500/30 rounded-2xl p-4 sm:p-5 backdrop-blur-xl shadow-xl flex flex-col gap-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center border border-amber-400/30 flex-shrink-0">
@@ -1212,6 +1429,697 @@ export default function TafsirPage() {
             </div>
           )}
         </AnimatePresence>
+          </>
+        )}
+
+        {/* SECTION 2: Custom Verse Range Workspace (Batched Requests) */}
+        {activeTabMode === 'range' && (
+          <div className="w-full flex flex-col gap-6">
+            {/* Range Header Info Box */}
+            <motion.div 
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="w-full bg-gradient-to-r from-amber-950/60 via-slate-900/90 to-violet-950/60 border border-amber-500/40 rounded-3xl p-6 sm:p-8 backdrop-blur-2xl shadow-xl flex flex-col gap-4 relative overflow-hidden"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div className="w-14 h-14 rounded-2xl bg-amber-500/20 text-amber-300 flex items-center justify-center border border-amber-400/40 flex-shrink-0 shadow-lg">
+                    <Zap size={28} className="text-amber-400 animate-pulse" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="bg-amber-500/20 text-amber-300 text-xs font-bold px-3 py-0.5 rounded-full border border-amber-500/30">
+                        خاصية التوليد المجمّع السريع ⚡
+                      </span>
+                      <span className="bg-violet-500/20 text-violet-300 text-xs font-bold px-3 py-0.5 rounded-full border border-violet-500/30">
+                        بريكوست موحد إلى جيمناي
+                      </span>
+                    </div>
+                    <h2 className="text-2xl sm:text-3xl font-black text-white">
+                      تفسير واستنباط مجال مخصص من الآيات
+                    </h2>
+                    <p className="text-blue-200/80 text-sm mt-1 leading-relaxed">
+                      اختر السورة وحدد نطاق الآيات (مثل: سورة النحل من 76 إلى 88). يتم جلب الآيات ثم التفاسير، ثم إرسال ريكوست موحد إلى Gemini لجلب أمثلة الواقع والأسئلة لجميع الآيات دفعة واحدة.
+                    </p>
+                  </div>
+                </div>
+
+                {rangeVerses && rangeVerses.length > 0 && (
+                  <button
+                    onClick={() => {
+                      setRangeVerses(null);
+                      setRangeErrorMsg(null);
+                    }}
+                    className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-bold rounded-xl border border-white/15 transition-all flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                  >
+                    <RotateCcw size={14} />
+                    تحديد مجال آخر
+                  </button>
+                )}
+              </div>
+
+              {/* Range Selection Controls */}
+              <div className="bg-black/40 border border-white/10 rounded-2xl p-5 sm:p-6 flex flex-col gap-5 mt-2">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+                  
+                  {/* 1. Surah Select */}
+                  <div className="sm:col-span-6 flex flex-col gap-1.5">
+                    <label className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                      <BookOpen size={14} />
+                      اختر السورة الكريمة:
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={rangeSurahNumber}
+                        onChange={(e) => {
+                          const sNum = parseInt(e.target.value, 10);
+                          setRangeSurahNumber(sNum);
+                          const s = QURAN_SURAHS.find(item => item.number === sNum);
+                          if (s) {
+                            setRangeFromVerse(1);
+                            setRangeToVerse(Math.min(10, s.versesCount));
+                          }
+                        }}
+                        disabled={isRangeLoading}
+                        className="w-full bg-slate-950/90 text-white border border-white/20 rounded-xl px-4 py-3.5 text-sm font-bold focus:outline-none focus:border-amber-400 appearance-none cursor-pointer pr-10"
+                      >
+                        {QURAN_SURAHS.map((s) => (
+                          <option key={s.number} value={s.number} className="bg-slate-900 text-white py-2">
+                            {s.number}. سورة {s.name} ({s.type} - {s.versesCount} آية)
+                          </option>
+                        ))}
+                      </select>
+                      <div className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none text-white/50">
+                        <ChevronDown size={18} />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2. From Verse */}
+                  <div className="sm:col-span-3 flex flex-col gap-1.5">
+                    <label className="text-xs font-bold text-blue-200 flex items-center justify-between">
+                      <span>من الآية:</span>
+                      <span className="text-[10px] text-white/50">(الأدنى: 1)</span>
+                    </label>
+                    <div className="flex items-center bg-slate-950/90 border border-white/20 rounded-xl overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setRangeFromVerse(prev => Math.max(1, prev - 1))}
+                        disabled={isRangeLoading || rangeFromVerse <= 1}
+                        className="px-3 py-3 hover:bg-white/10 text-amber-300 font-bold disabled:opacity-30 disabled:cursor-not-allowed"
+                      >
+                        -
+                      </button>
+                      <input
+                        type="number"
+                        min={1}
+                        max={currentSelectedRangeSurah.versesCount}
+                        value={rangeFromVerse}
+                        onChange={(e) => {
+                          const val = parseInt(e.target.value, 10) || 1;
+                          const safeVal = Math.max(1, Math.min(val, currentSelectedRangeSurah.versesCount));
+                          setRangeFromVerse(safeVal);
+                          if (safeVal > rangeToVerse) setRangeToVerse(safeVal);
+                        }}
+                        disabled={isRangeLoading}
+                        className="w-full bg-transparent text-center font-mono font-bold text-base text-white focus:outline-none py-2"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRangeFromVerse(prev => {
+                            const next = Math.min(currentSelectedRangeSurah.versesCount, prev + 1);
+                            if (next > rangeToVerse) setRangeToVerse(next);
+                            return next;
+                          });
+                        }}
+                        disabled={isRangeLoading || rangeFromVerse >= currentSelectedRangeSurah.versesCount}
+                        className="px-3 py-3 hover:bg-white/10 text-amber-300 font-bold disabled:opacity-30 disabled:cursor-not-allowed"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 3. To Verse */}
+                  <div className="sm:col-span-3 flex flex-col gap-1.5">
+                    <label className="text-xs font-bold text-blue-200 flex items-center justify-between">
+                      <span>إلى الآية:</span>
+                      <span className="text-[10px] text-white/50">(الأقصى: {currentSelectedRangeSurah.versesCount})</span>
+                    </label>
+                    <div className="flex items-center bg-slate-950/90 border border-white/20 rounded-xl overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setRangeToVerse(prev => Math.max(rangeFromVerse, prev - 1))}
+                        disabled={isRangeLoading || rangeToVerse <= rangeFromVerse}
+                        className="px-3 py-3 hover:bg-white/10 text-amber-300 font-bold disabled:opacity-30 disabled:cursor-not-allowed"
+                      >
+                        -
+                      </button>
+                      <input
+                        type="number"
+                        min={rangeFromVerse}
+                        max={currentSelectedRangeSurah.versesCount}
+                        value={rangeToVerse}
+                        onChange={(e) => {
+                          const val = parseInt(e.target.value, 10) || rangeFromVerse;
+                          const safeVal = Math.max(rangeFromVerse, Math.min(val, currentSelectedRangeSurah.versesCount));
+                          setRangeToVerse(safeVal);
+                        }}
+                        disabled={isRangeLoading}
+                        className="w-full bg-transparent text-center font-mono font-bold text-base text-white focus:outline-none py-2"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setRangeToVerse(prev => Math.min(currentSelectedRangeSurah.versesCount, prev + 1))}
+                        disabled={isRangeLoading || rangeToVerse >= currentSelectedRangeSurah.versesCount}
+                        className="px-3 py-3 hover:bg-white/10 text-amber-300 font-bold disabled:opacity-30 disabled:cursor-not-allowed"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Selected Summary Badge & Presets */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-white/10">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-blue-200">المجال المختار:</span>
+                    <span className="px-3 py-1 rounded-xl bg-amber-500/20 text-amber-300 font-bold text-xs border border-amber-500/30">
+                      سورة {currentSelectedRangeSurah.name} (من الآية {Math.min(rangeFromVerse, rangeToVerse)} إلى {Math.max(rangeFromVerse, rangeToVerse)}) • المجموع: {Math.abs(rangeToVerse - rangeFromVerse) + 1} آية
+                    </span>
+                  </div>
+
+                  {/* Quick Presets */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-white/50">نماذج سريعة:</span>
+                    {RANGE_PRESETS.map((p, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          setRangeSurahNumber(p.surahNumber);
+                          setRangeFromVerse(p.from);
+                          setRangeToVerse(p.to);
+                        }}
+                        disabled={isRangeLoading}
+                        className={`text-xs px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
+                          p.surahNumber === rangeSurahNumber && p.from === rangeFromVerse && p.to === rangeToVerse
+                            ? 'bg-amber-500 text-slate-950 font-black border-amber-300 shadow-md'
+                            : 'bg-white/5 hover:bg-white/15 text-blue-200 border-white/10'
+                        }`}
+                      >
+                        {p.title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Action Button */}
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={handleStartRangeGeneration}
+                    disabled={isRangeLoading}
+                    className="w-full py-4 px-6 bg-gradient-to-r from-amber-500 via-amber-600 to-violet-600 hover:from-amber-400 hover:to-violet-500 text-slate-950 font-black text-base sm:text-lg rounded-2xl shadow-[0_0_30px_rgba(245,158,11,0.35)] transition-all transform hover:scale-[1.01] active:scale-[0.99] flex items-center justify-center gap-3 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isRangeLoading ? (
+                      <>
+                        <RefreshCw size={22} className="animate-spin text-slate-950" />
+                        <span>جاري معالجة الريكوستات وتوليد التفسير والأسئلة والأمثلة...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles size={22} className="text-slate-950" />
+                        <span>توليد التفسير والأسئلة والأمثلة لجميع الآيات المختارة ({Math.abs(rangeToVerse - rangeFromVerse) + 1} آية) ⚡</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+
+            {/* Range Loading Stepper Status */}
+            {isRangeLoading && (
+              <motion.div
+                initial={{ opacity: 0, y: 15 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="w-full bg-slate-900/90 border border-amber-500/40 rounded-3xl p-6 sm:p-8 backdrop-blur-2xl shadow-2xl flex flex-col items-center text-center gap-6"
+              >
+                <div className="w-16 h-16 rounded-2xl bg-amber-500/20 text-amber-300 flex items-center justify-center border border-amber-400/40 animate-pulse">
+                  <RefreshCw size={32} className="animate-spin text-amber-400" />
+                </div>
+
+                <div className="space-y-2 max-w-xl">
+                  <h3 className="text-xl sm:text-2xl font-black text-white">
+                    جاري تنفيذ الريكوستات المطلوبة بدقة:
+                  </h3>
+                  <p className="text-amber-300 text-sm font-bold animate-pulse">
+                    {rangeProgressMsg}
+                  </p>
+                </div>
+
+                {/* 3 Step Request Pipeline Indicator */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full max-w-3xl">
+                  <div className={`p-4 rounded-2xl border text-right transition-all ${
+                    rangeProgressStep >= 1 ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200' : 'bg-white/5 border-white/10 text-white/40'
+                  }`}>
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center">١</span>
+                      <span className="font-bold text-xs">ريكوست الآيات:</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed">جلب نصوص الآيات بالرسم العثماني</p>
+                  </div>
+
+                  <div className={`p-4 rounded-2xl border text-right transition-all ${
+                    rangeProgressStep >= 2 ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200' : 'bg-white/5 border-white/10 text-white/40'
+                  }`}>
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center">٢</span>
+                      <span className="font-bold text-xs">ريكوست التفاسير:</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed">جلب التفسير الميسر المعتمد لجميع الآيات</p>
+                  </div>
+
+                  <div className={`p-4 rounded-2xl border text-right transition-all ${
+                    rangeProgressStep >= 3 ? 'bg-amber-950/40 border-amber-500/50 text-amber-200' : 'bg-white/5 border-white/10 text-white/40'
+                  }`}>
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="w-6 h-6 rounded-full bg-amber-500/20 text-amber-300 font-bold text-xs flex items-center justify-center">٣</span>
+                      <span className="font-bold text-xs">ريكوست موحد لـ Gemini:</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed">توليد أمثلة الواقع والأسئلة للآيات كاملة دفعة واحدة</p>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+
+            {/* Error message */}
+            {rangeErrorMsg && (
+              <div className="w-full bg-red-950/80 border border-red-500/50 p-5 rounded-2xl text-red-200 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <AlertTriangle className="text-red-400 flex-shrink-0" size={24} />
+                  <span className="text-sm font-bold">{rangeErrorMsg}</span>
+                </div>
+                <button
+                  onClick={handleStartRangeGeneration}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-bold text-xs rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  إعادة المحاولة ↺
+                </button>
+              </div>
+            )}
+
+            {/* Range Generated Results */}
+            {rangeVerses && rangeVerses.length > 0 && (
+              <div className="w-full flex flex-col gap-6">
+                
+                {/* Results Controls Bar */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/80 border border-white/10 p-4 sm:p-5 rounded-2xl backdrop-blur-xl shadow-lg">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center font-bold">
+                      <Check size={20} className="text-amber-400" />
+                    </div>
+                    <div>
+                      <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                        <span>تفسير وتدبر سورة {rangeVerses[0].surahName}</span>
+                        <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                          الآيات {rangeFromVerse} إلى {rangeToVerse} ({rangeVerses.length} آية)
+                        </span>
+                      </h3>
+                      <p className="text-xs text-blue-200/70 mt-0.5">
+                        تم استخراج التفسير الميسر وأمثلة الواقع والأسئلة التفاعلية بنجاح عبر الريكوست الموحد.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {/* View switcher */}
+                    <div className="flex items-center bg-black/40 p-1 rounded-xl border border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => setRangeViewMode('cards')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                          rangeViewMode === 'cards'
+                            ? 'bg-amber-500 text-slate-950 shadow-md font-black'
+                            : 'text-blue-200/70 hover:text-white'
+                        }`}
+                      >
+                        <Layers size={14} />
+                        عرض البطاقات (آية بآية)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRangeViewMode('list')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                          rangeViewMode === 'list'
+                            ? 'bg-amber-500 text-slate-950 shadow-md font-black'
+                            : 'text-blue-200/70 hover:text-white'
+                        }`}
+                      >
+                        <List size={14} />
+                        عرض القائمة الكاملة
+                      </button>
+                    </div>
+
+                    {/* Save all button */}
+                    <button
+                      type="button"
+                      onClick={handleSaveAllRangeToGallery}
+                      className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Bookmark size={14} className="fill-slate-950" />
+                      حفظ جميع الآيات بالمعرض ({rangeVerses.length}) ★
+                    </button>
+                  </div>
+                </div>
+
+                {/* View Mode 1: Interactive Cards (Verse-by-Verse) */}
+                {rangeViewMode === 'cards' && (
+                  (() => {
+                    const currentItem = rangeVerses[rangeActiveIndex] || rangeVerses[0];
+                    const isSaved = isVerseSaved(currentItem.globalVerseId);
+                    const userAnswer = rangeUserAnswers[currentItem.verseNumber];
+                    const hasAnswered = userAnswer !== undefined;
+                    const isEvidenceOpen = !!rangeShowEvidenceMap[currentItem.verseNumber];
+
+                    return (
+                      <motion.div
+                        key={currentItem.verseNumber}
+                        initial={{ opacity: 0, x: -10 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        className="w-full bg-gradient-to-br from-slate-900/95 via-violet-950/40 to-slate-900/95 backdrop-blur-2xl border border-white/15 rounded-3xl p-6 sm:p-10 shadow-2xl flex flex-col gap-8 relative overflow-hidden"
+                      >
+                        {/* Header Tag & Paging */}
+                        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-6">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <span className="px-4 py-2 bg-amber-500/20 text-amber-300 font-bold text-base sm:text-lg rounded-2xl border border-amber-500/30">
+                              سورة {currentItem.surahName} - الآية {currentItem.verseNumber}
+                            </span>
+                            <span className="px-3 py-1.5 bg-violet-600/20 text-violet-300 text-xs font-bold rounded-xl border border-violet-500/30">
+                              الآية {rangeActiveIndex + 1} من {rangeVerses.length} في هذا المجال
+                            </span>
+                            <span className="px-3 py-1.5 bg-cyan-600/20 text-cyan-300 text-xs font-bold rounded-xl border border-cyan-500/30 font-mono">
+                              الآية الشاملة #{currentItem.globalVerseId}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            <button
+                              onClick={() => handleSaveSingleRangeVerse(currentItem)}
+                              className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all border shadow-lg cursor-pointer ${
+                                isSaved
+                                  ? 'bg-amber-500/30 border-amber-400 text-amber-200'
+                                  : 'bg-white/10 hover:bg-white/20 border-white/20 text-white/90 hover:text-white'
+                              }`}
+                            >
+                              <Bookmark size={16} className={isSaved ? 'fill-amber-400 text-amber-400' : 'text-white/70'} />
+                              <span>{isSaved ? 'محفوظة بالمعرض ★' : 'حفظ في المعرض الشخصي'}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Quranic Arabic Verse */}
+                        <div className="bg-gradient-to-r from-amber-500/10 via-amber-500/20 to-amber-500/10 border border-amber-500/30 p-8 rounded-3xl text-center shadow-inner my-1">
+                          <p className="font-uthmanic text-3xl sm:text-4xl text-amber-100 leading-loose tracking-wide font-bold drop-shadow-md">
+                            ﴿ {currentItem.arabicText} ﴾
+                          </p>
+                        </div>
+
+                        {/* Tafsir Al-Muyassar */}
+                        <div className="bg-black/30 p-6 rounded-2xl border border-white/5 space-y-2">
+                          <h4 className="text-xl font-bold text-violet-300 flex items-center gap-2">
+                            <BookOpen size={22} className="text-violet-400" />
+                            التفسير الميسر المعتمد
+                          </h4>
+                          <p className="text-white text-lg sm:text-xl leading-relaxed">
+                            {currentItem.tafsir}
+                          </p>
+                        </div>
+
+                        {/* Real Life Example Box */}
+                        <div className="bg-blue-900/20 p-6 rounded-2xl border border-blue-500/20 flex flex-col gap-4">
+                          <div>
+                            <h4 className="text-xl font-bold text-blue-300 mb-2 flex items-center gap-2">
+                              <Zap size={22} className="text-blue-400" />
+                              تطبيق عملي ومثال من الواقع
+                            </h4>
+                            <p className="text-blue-100 text-base sm:text-lg leading-relaxed">
+                              {currentItem.realLifeExample}
+                            </p>
+                          </div>
+
+                          {/* Red Evidence Button */}
+                          <div className="pt-2 border-t border-white/10 flex flex-col gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleEvidenceForRangeVerse(currentItem.verseNumber)}
+                              className={`self-start px-4 py-2 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-2 transition-all cursor-pointer ${
+                                isEvidenceOpen
+                                  ? 'bg-red-600/30 text-red-200 border-red-400 shadow-[0_0_15px_rgba(239,68,68,0.4)]'
+                                  : 'bg-red-500/15 hover:bg-red-500/25 text-red-300 border-red-500/40'
+                              }`}
+                            >
+                              <span className="relative flex h-2 w-2">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                                <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500"></span>
+                              </span>
+                              <span>{isEvidenceOpen ? 'إخفاء الدليل من التفسير ✕' : 'ما هو الدليل على صحة ذلك من التفسير؟ (اضغط للتأكد) 🔍'}</span>
+                            </button>
+
+                            <AnimatePresence>
+                              {isEvidenceOpen && (
+                                <motion.div
+                                  initial={{ opacity: 0, height: 0 }}
+                                  animate={{ opacity: 1, height: 'auto' }}
+                                  exit={{ opacity: 0, height: 0 }}
+                                  className="bg-red-950/40 border border-red-500/40 rounded-xl p-4 text-xs sm:text-sm text-red-100 leading-relaxed shadow-inner"
+                                >
+                                  <strong className="text-red-300 block mb-1">الشاهد المباشر من التفسير الميسر:</strong>
+                                  {currentItem.tafsirEvidence}
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </div>
+                        </div>
+
+                        {/* Interactive Quiz for this Verse */}
+                        <div className="bg-gradient-to-br from-violet-950/60 to-slate-900 border border-violet-500/30 rounded-2xl p-6 flex flex-col gap-5">
+                          <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                            <div className="flex items-center gap-2 text-amber-300 font-bold text-base">
+                              <HelpCircle size={20} className="text-amber-400" />
+                              <span>اختبر فهمك للآية {currentItem.verseNumber}</span>
+                            </div>
+                            {hasAnswered && (
+                              <span className={`text-xs font-bold px-3 py-1 rounded-full ${
+                                userAnswer === currentItem.quiz.correctOptionIndex
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                  : 'bg-red-500/20 text-red-300 border border-red-500/40'
+                              }`}>
+                                {userAnswer === currentItem.quiz.correctOptionIndex ? 'إجابة صحيحة ممتاز! 🎉' : 'إجابة غير صحيحة، راجع الشرح'}
+                              </span>
+                            )}
+                          </div>
+
+                          <h5 className="text-lg sm:text-xl font-bold text-white leading-relaxed">
+                            {currentItem.quiz.question}
+                          </h5>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {currentItem.quiz.options.map((opt, oIdx) => {
+                              const isChosen = userAnswer === oIdx;
+                              const isCorrect = oIdx === currentItem.quiz.correctOptionIndex;
+
+                              let btnStyle = 'bg-white/5 hover:bg-violet-600/20 border-white/10 text-white';
+                              if (hasAnswered) {
+                                if (isCorrect) {
+                                  btnStyle = 'bg-emerald-600/30 border-emerald-400 text-emerald-100 shadow-[0_0_15px_rgba(16,185,129,0.3)] font-black';
+                                } else if (isChosen && !isCorrect) {
+                                  btnStyle = 'bg-red-600/30 border-red-400 text-red-200';
+                                } else {
+                                  btnStyle = 'bg-white/5 border-white/5 text-white/40 opacity-60';
+                                }
+                              }
+
+                              return (
+                                <button
+                                  key={oIdx}
+                                  type="button"
+                                  onClick={() => handleRangeQuizAnswer(currentItem.verseNumber, oIdx, currentItem.quiz.correctOptionIndex)}
+                                  className={`p-4 rounded-xl border text-right text-sm font-bold transition-all flex items-center gap-3 cursor-pointer ${btnStyle}`}
+                                >
+                                  <span className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center font-mono text-xs font-black flex-shrink-0">
+                                    {oIdx + 1}
+                                  </span>
+                                  <span className="flex-1">{opt}</span>
+                                  {hasAnswered && isCorrect && <Check size={18} className="text-emerald-400 flex-shrink-0" />}
+                                  {hasAnswered && isChosen && !isCorrect && <X size={18} className="text-red-400 flex-shrink-0" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {hasAnswered && (
+                            <motion.div
+                              initial={{ opacity: 0, y: 5 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              className="bg-black/30 p-4 rounded-xl border border-white/10 text-xs sm:text-sm text-blue-200 leading-relaxed"
+                            >
+                              <strong className="text-amber-300 block mb-1">توضيح الإجابة الصحيحة:</strong>
+                              {currentItem.quiz.explanation}
+                            </motion.div>
+                          )}
+                        </div>
+
+                        {/* Bottom Navigation Buttons */}
+                        <div className="flex items-center justify-between border-t border-white/10 pt-6">
+                          <button
+                            type="button"
+                            onClick={() => setRangeActiveIndex(prev => Math.max(0, prev - 1))}
+                            disabled={rangeActiveIndex <= 0}
+                            className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-sm border border-white/10 transition-all flex items-center gap-2 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            <ChevronRight size={18} />
+                            الآية السابقة
+                          </button>
+
+                          <div className="text-xs text-blue-200/80 font-mono">
+                            {rangeActiveIndex + 1} / {rangeVerses.length}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setRangeActiveIndex(prev => Math.min(rangeVerses.length - 1, prev + 1))}
+                            disabled={rangeActiveIndex >= rangeVerses.length - 1}
+                            className="px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-sm shadow-lg transition-all flex items-center gap-2 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            الآية التالية
+                            <ChevronLeft size={18} />
+                          </button>
+                        </div>
+                      </motion.div>
+                    );
+                  })()
+                )}
+
+                {/* View Mode 2: Full List */}
+                {rangeViewMode === 'list' && (
+                  <div className="w-full flex flex-col gap-6">
+                    {rangeVerses.map((item, idx) => {
+                      const isSaved = isVerseSaved(item.globalVerseId);
+                      const userAnswer = rangeUserAnswers[item.verseNumber];
+                      const hasAnswered = userAnswer !== undefined;
+                      const isEvidenceOpen = !!rangeShowEvidenceMap[item.verseNumber];
+
+                      return (
+                        <div
+                          key={item.verseNumber}
+                          className="w-full bg-slate-900/90 border border-white/15 rounded-3xl p-6 sm:p-8 backdrop-blur-xl shadow-xl flex flex-col gap-6"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+                            <div className="flex items-center gap-2.5">
+                              <span className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-300 font-mono font-bold flex items-center justify-center border border-amber-400/30">
+                                {idx + 1}
+                              </span>
+                              <h4 className="text-xl font-black text-white">
+                                سورة {item.surahName} - الآية {item.verseNumber}
+                              </h4>
+                            </div>
+
+                            <button
+                              onClick={() => handleSaveSingleRangeVerse(item)}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all border cursor-pointer ${
+                                isSaved ? 'bg-amber-500/30 border-amber-400 text-amber-200' : 'bg-white/10 border-white/10 text-white/80 hover:bg-white/20'
+                              }`}
+                            >
+                              <Bookmark size={14} className={isSaved ? 'fill-amber-400 text-amber-400' : ''} />
+                              <span>{isSaved ? 'محفوظة بالمعرض ★' : 'حفظ'}</span>
+                            </button>
+                          </div>
+
+                          {/* Quranic Text */}
+                          <div className="bg-amber-500/10 border border-amber-500/20 p-5 rounded-2xl text-center">
+                            <p className="font-uthmanic text-2xl sm:text-3xl text-amber-100 leading-loose font-bold">
+                              ﴿ {item.arabicText} ﴾
+                            </p>
+                          </div>
+
+                          {/* Tafsir */}
+                          <div className="bg-black/30 p-4 rounded-xl border border-white/5 space-y-1">
+                            <h5 className="text-sm font-bold text-violet-300">التفسير الميسر:</h5>
+                            <p className="text-white text-base leading-relaxed">{item.tafsir}</p>
+                          </div>
+
+                          {/* Example */}
+                          <div className="bg-blue-900/20 p-4 rounded-xl border border-blue-500/20 space-y-2">
+                            <h5 className="text-sm font-bold text-blue-300 flex items-center gap-1.5">
+                              <Zap size={16} />
+                              مثال من الواقع:
+                            </h5>
+                            <p className="text-blue-100 text-sm leading-relaxed">{item.realLifeExample}</p>
+
+                            <button
+                              type="button"
+                              onClick={() => handleToggleEvidenceForRangeVerse(item.verseNumber)}
+                              className="text-xs text-red-300 hover:text-red-200 underline font-bold mt-1 cursor-pointer"
+                            >
+                              {isEvidenceOpen ? 'إخفاء الدليل من التفسير' : 'عرض الدليل من التفسير 🔍'}
+                            </button>
+
+                            {isEvidenceOpen && (
+                              <p className="text-xs text-red-200 bg-red-950/40 p-3 rounded-lg border border-red-500/30 mt-2">
+                                {item.tafsirEvidence}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Quiz */}
+                          <div className="bg-violet-950/40 p-4 rounded-xl border border-violet-500/20 space-y-3">
+                            <h5 className="text-sm font-bold text-amber-300 flex items-center gap-1.5">
+                              <HelpCircle size={16} />
+                              سؤال الآية: {item.quiz.question}
+                            </h5>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {item.quiz.options.map((opt, oIdx) => {
+                                const isChosen = userAnswer === oIdx;
+                                const isCorrect = oIdx === item.quiz.correctOptionIndex;
+                                let s = 'bg-white/5 border-white/10 text-white/80 hover:bg-white/10 cursor-pointer';
+                                if (hasAnswered) {
+                                  if (isCorrect) s = 'bg-emerald-600/30 border-emerald-400 text-emerald-100 font-bold';
+                                  else if (isChosen) s = 'bg-red-600/30 border-red-400 text-red-200';
+                                  else s = 'bg-white/5 border-transparent text-white/40';
+                                }
+
+                                return (
+                                  <button
+                                    key={oIdx}
+                                    type="button"
+                                    onClick={() => handleRangeQuizAnswer(item.verseNumber, oIdx, item.quiz.correctOptionIndex)}
+                                    className={`p-3 rounded-lg border text-right text-xs font-semibold transition-all ${s}`}
+                                  >
+                                    {oIdx + 1}. {opt}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {hasAnswered && (
+                              <p className="text-[11px] text-blue-200 bg-black/40 p-2.5 rounded-lg border border-white/10">
+                                {item.quiz.explanation}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Full Quran Surahs & Verses Index Modal */}
         <AnimatePresence>
@@ -1402,6 +2310,31 @@ export default function TafsirPage() {
                             سورة {selectedSurahForPicker.type} • عدد آياتها: {selectedSurahForPicker.versesCount} آية
                           </span>
                         </div>
+                      </div>
+
+                      {/* Quick shortcut to launch range generator for this surah */}
+                      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-gradient-to-r from-amber-500/20 via-violet-600/20 to-amber-500/20 p-4 rounded-2xl border border-amber-500/40">
+                        <div className="flex items-center gap-2">
+                          <Zap size={18} className="text-amber-400" />
+                          <span className="text-xs sm:text-sm font-bold text-white">
+                            هل تريد دراسة مجموعة آيات من سورة {selectedSurahForPicker.name} وتوليد تفسيرها وأمثلتها دفعة واحدة؟
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRangeSurahNumber(selectedSurahForPicker.number);
+                            setRangeFromVerse(1);
+                            setRangeToVerse(Math.min(13, selectedSurahForPicker.versesCount));
+                            setActiveTabMode('range');
+                            setShowQuranIndexModal(false);
+                            setSelectedSurahForPicker(null);
+                          }}
+                          className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <Zap size={14} className="fill-slate-950" />
+                          تحديد وتوليد مجال مخصص من هذه السورة ⚡
+                        </button>
                       </div>
 
                       <p className="text-sm text-blue-100 bg-black/40 p-3.5 rounded-2xl border border-white/10 text-center">

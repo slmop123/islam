@@ -449,11 +449,17 @@ export default function App() {
           >
             <Link 
               to="/tafsir.html" 
-              className="button !w-auto !min-w-[260px] px-6 !h-12 !text-sm font-bold shadow-[0_0_25px_rgba(232,28,255,0.4)] whitespace-nowrap"
+              className="button !w-auto !min-w-[240px] px-6 !h-12 !text-sm font-bold shadow-[0_0_25px_rgba(232,28,255,0.4)] whitespace-nowrap"
             >
-              بدء رحلة التفسير اليومية (17 آية) 🚀
+              الورد اليومي (17 آية) 🚀
             </Link>
-            <Link to="/database.html" className="button !w-44 !h-12 !text-sm font-bold shadow-[0_0_25px_rgba(64,201,255,0.4)]">
+            <Link 
+              to="/tafsir.html?mode=range&surah=16&from=76&to=88" 
+              className="button !w-auto !min-w-[240px] px-5 !h-12 !text-sm font-black shadow-[0_0_25px_rgba(245,158,11,0.4)] whitespace-nowrap !border-amber-400 !text-amber-200"
+            >
+              تفسير مجال مخصص (توليد مجمّع) ⚡
+            </Link>
+            <Link to="/database.html" className="button !w-40 !h-12 !text-sm font-bold shadow-[0_0_25px_rgba(64,201,255,0.4)]">
               المعرض الشخصي 📌
             </Link>
           </motion.div>

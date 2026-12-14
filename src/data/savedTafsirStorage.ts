@@ -84,6 +84,28 @@ export function saveTafsir(item: SavedTafsirItem): void {
 }
 
 /**
+ * Save multiple tafsirs at once (for range / batch generations)
+ */
+export function saveMultipleTafsirs(itemsToAdd: SavedTafsirItem[]): void {
+  try {
+    const existing = getSavedTafsirs();
+    const existingMap = new Map<number, SavedTafsirItem>();
+    for (const item of existing) {
+      existingMap.set(item.verseId, item);
+    }
+    for (const item of itemsToAdd) {
+      existingMap.set(item.verseId, item);
+    }
+    const updated = Array.from(existingMap.values());
+    // Sort descending by savedAt or keep newest at top
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    window.dispatchEvent(new Event('sitesec_saved_tafsirs_updated'));
+  } catch (err) {
+    console.error('Error saving multiple tafsirs to localStorage', err);
+  }
+}
+
+/**
  * Remove a saved tafsir by verseId
  */
 export function removeSavedTafsir(verseId: number): void {
