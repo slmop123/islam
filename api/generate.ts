@@ -50,10 +50,17 @@ Rule 5: ALL your output MUST be entirely in Arabic language.`;
     if (!provider || provider === "google" || provider === "auto") {
       const gKey = googleKey || process.env.GEMINI_API_KEY;
       if (gKey) {
-        const geminiModels = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+        const geminiModels = ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-2.5-flash"];
         for (const modelName of geminiModels) {
           try {
-            const ai = new GoogleGenAI({ apiKey: gKey.trim() });
+            const ai = new GoogleGenAI({
+              apiKey: gKey.trim(),
+              httpOptions: {
+                headers: {
+                  "User-Agent": "aistudio-build",
+                },
+              },
+            });
             const response = await ai.models.generateContent({
               model: modelName,
               contents: query,

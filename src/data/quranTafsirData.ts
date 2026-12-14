@@ -129,6 +129,15 @@ export async function generateQuizWithCascade(
             success: false,
             error: "يرجى إدخال مفتاح Google Gemini API في الصفحة الرئيسية أو صفحة الإعدادات ليعمل الذكاء الاصطناعي."
           };
+        } else if (aiRes.fatalAuthError) {
+          const hasOtherKeys = providers.some((p, idx) => idx > pIdx && !!p.clientKey);
+          if (!hasOtherKeys && aiRes.backendUnavailable) {
+            return {
+              success: false,
+              error: `مفتاح ${provider.name} غير صالح أو مرفوض: ${aiRes.error}`
+            };
+          }
+          continue;
         } else if (aiRes.backendUnavailable && !provider.clientKey) {
           // Skip sleeping 5s on unconfigured providers when running on pure static hosting
           continue;
