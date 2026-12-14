@@ -1,3 +1,5 @@
+import { callAiGenerate } from './aiClient';
+
 export interface VerseTafsir {
   id: number; // Overall verse index from 1 to 6236
   surahName: string;
@@ -63,10 +65,10 @@ export async function generateQuizWithCascade(
 
   const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  const providers = [
-    { key: "google", name: "Gemini (Google AI)" },
-    { key: "groq", name: "Groq AI" },
-    { key: "openrouter", name: "OpenRouter AI" }
+  const providers: Array<{ key: "google" | "groq" | "openrouter"; name: string; clientKey: string }> = [
+    { key: "google", name: "Gemini (Google AI)", clientKey: googleKey.trim() },
+    { key: "groq", name: "Groq AI", clientKey: groqKey.trim() },
+    { key: "openrouter", name: "OpenRouter AI", clientKey: openRouterKey.trim() }
   ];
 
   const maxRetries = 3;
@@ -84,50 +86,52 @@ export async function generateQuizWithCascade(
       }
 
       try {
-        const response = await fetch('/api/generate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            query: prompt,
-            provider: provider.key,
-            googleKey,
-            openRouterKey,
-            groqKey
-          })
+        const aiRes = await callAiGenerate({
+          query: prompt,
+          provider: provider.key,
+          googleKey,
+          openRouterKey,
+          groqKey
         });
 
-        if (response.ok) {
-          const data = await response.json();
-          if (data.text) {
-            let parsedAI;
-            try {
-              parsedAI = JSON.parse(data.text);
-            } catch {
-              const match = data.text.match(/```json\n([\s\S]*?)\n```/);
-              if (match) parsedAI = JSON.parse(match[1]);
-            }
-
-            if (
-              parsedAI &&
-              parsedAI.quizQuestion &&
-              Array.isArray(parsedAI.quizOptions) &&
-              parsedAI.quizOptions.length === 4 &&
-              typeof parsedAI.correctOptionIndex === 'number' &&
-              parsedAI.correctOptionIndex >= 0 &&
-              parsedAI.correctOptionIndex < 4
-            ) {
-              return {
-                success: true,
-                quiz: {
-                  quizQuestion: parsedAI.quizQuestion,
-                  quizOptions: parsedAI.quizOptions,
-                  correctOptionIndex: parsedAI.correctOptionIndex,
-                  quizExplanation: parsedAI.quizExplanation || "الإجابة الصحيحة مستفادة مباشرة من التفسير الميسر للآية الكريمة.",
-                  providerUsed: data.provider || provider.name
-                }
-              };
-            }
+        if (aiRes.ok && aiRes.text) {
+          let parsedAI;
+          try {
+            parsedAI = JSON.parse(aiRes.text);
+          } catch {
+            const match = aiRes.text.match(/```json\n([\s\S]*?)\n```/) || aiRes.text.match(/\{[\s\S]*\}/);
+            if (match) parsedAI = JSON.parse(match[1] || match[0]);
           }
+
+          if (
+            parsedAI &&
+            parsedAI.quizQuestion &&
+            Array.isArray(parsedAI.quizOptions) &&
+            parsedAI.quizOptions.length === 4 &&
+            typeof parsedAI.correctOptionIndex === 'number' &&
+            parsedAI.correctOptionIndex >= 0 &&
+            parsedAI.correctOptionIndex < 4
+          ) {
+            return {
+              success: true,
+              quiz: {
+                quizQuestion: parsedAI.quizQuestion,
+                quizOptions: parsedAI.quizOptions,
+                correctOptionIndex: parsedAI.correctOptionIndex,
+                quizExplanation: parsedAI.quizExplanation || "الإجابة الصحيحة مستفادة مباشرة من التفسير الميسر للآية الكريمة.",
+                providerUsed: aiRes.provider || provider.name
+              }
+            };
+          }
+        } else if (aiRes.backendUnavailable && !googleKey.trim() && !groqKey.trim() && !openRouterKey.trim()) {
+          // Static deploy with no keys at all — stop immediately and tell the user clearly
+          return {
+            success: false,
+            error: "يرجى إدخال مفتاح Google Gemini API في الصفحة الرئيسية أو صفحة الإعدادات ليعمل الذكاء الاصطناعي."
+          };
+        } else if (aiRes.backendUnavailable && !provider.clientKey) {
+          // Skip sleeping 5s on unconfigured providers when running on pure static hosting
+          continue;
         }
       } catch (err) {
         console.warn(`Generation attempt ${iteration} with ${provider.name} failed:`, err);
@@ -245,35 +249,34 @@ export async function fetchVerseTafsir(verseIndex: number): Promise<VerseTafsir>
   "quizExplanation": "..."
 }`;
 
-      const aiResponse = await fetch('/api/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: prompt, googleKey, openRouterKey, groqKey })
+      const aiData = await callAiGenerate({
+        query: prompt,
+        provider: 'auto',
+        googleKey,
+        openRouterKey,
+        groqKey
       });
 
-      if (aiResponse.ok) {
-        const aiData = await aiResponse.json();
-        if (aiData.text) {
-          let parsedAI;
-          try {
-            parsedAI = JSON.parse(aiData.text);
-          } catch {
-            const match = aiData.text.match(/```json\n([\s\S]*?)\n```/);
-            if (match) parsedAI = JSON.parse(match[1]);
-          }
+      if (aiData.ok && aiData.text) {
+        let parsedAI;
+        try {
+          parsedAI = JSON.parse(aiData.text);
+        } catch {
+          const match = aiData.text.match(/```json\n([\s\S]*?)\n```/) || aiData.text.match(/\{[\s\S]*\}/);
+          if (match) parsedAI = JSON.parse(match[1] || match[0]);
+        }
 
-          if (parsedAI) {
-            if (parsedAI.realLifeExample) realLifeExample = parsedAI.realLifeExample;
-            if (parsedAI.tafsirEvidence) tafsirEvidence = parsedAI.tafsirEvidence;
-            if (parsedAI.quizQuestion) quizQuestion = parsedAI.quizQuestion;
-            if (Array.isArray(parsedAI.quizOptions) && parsedAI.quizOptions.length === 4) {
-              quizOptions = parsedAI.quizOptions;
-            }
-            if (typeof parsedAI.correctOptionIndex === 'number' && parsedAI.correctOptionIndex >= 0 && parsedAI.correctOptionIndex < 4) {
-              correctOptionIndex = parsedAI.correctOptionIndex;
-            }
-            if (parsedAI.quizExplanation) quizExplanation = parsedAI.quizExplanation;
+        if (parsedAI) {
+          if (parsedAI.realLifeExample) realLifeExample = parsedAI.realLifeExample;
+          if (parsedAI.tafsirEvidence) tafsirEvidence = parsedAI.tafsirEvidence;
+          if (parsedAI.quizQuestion) quizQuestion = parsedAI.quizQuestion;
+          if (Array.isArray(parsedAI.quizOptions) && parsedAI.quizOptions.length === 4) {
+            quizOptions = parsedAI.quizOptions;
           }
+          if (typeof parsedAI.correctOptionIndex === 'number' && parsedAI.correctOptionIndex >= 0 && parsedAI.correctOptionIndex < 4) {
+            correctOptionIndex = parsedAI.correctOptionIndex;
+          }
+          if (parsedAI.quizExplanation) quizExplanation = parsedAI.quizExplanation;
         }
       }
     } catch (aiErr) {
@@ -457,41 +460,34 @@ ${JSON.stringify(versesSummaryForAI, null, 2)}
     let aiVersesMap: Map<number, any> = new Map();
 
     try {
-      const aiRes = await fetch('/api/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: prompt,
-          provider: 'google',
-          googleKey,
-          openRouterKey,
-          groqKey,
-          systemInstruction: 'You are an elite Islamic scholar AI. Return strictly valid JSON containing the analyzed verses array.'
-        })
+      const aiData = await callAiGenerate({
+        query: prompt,
+        provider: 'auto',
+        googleKey,
+        openRouterKey,
+        groqKey,
+        systemInstruction: 'You are an elite Islamic scholar AI. Return strictly valid JSON containing the analyzed verses array.'
       });
 
-      if (aiRes.ok) {
-        const aiData = await aiRes.json();
-        if (aiData.text) {
-          let parsed: any;
-          try {
-            parsed = JSON.parse(aiData.text);
-          } catch {
-            const match = aiData.text.match(/```json\n([\s\S]*?)\n```/) || aiData.text.match(/\{[\s\S]*\}/);
-            if (match) parsed = JSON.parse(match[1] || match[0]);
-          }
+      if (aiData.ok && aiData.text) {
+        let parsed: any;
+        try {
+          parsed = JSON.parse(aiData.text);
+        } catch {
+          const match = aiData.text.match(/```json\n([\s\S]*?)\n```/) || aiData.text.match(/\{[\s\S]*\}/);
+          if (match) parsed = JSON.parse(match[1] || match[0]);
+        }
 
-          if (parsed && Array.isArray(parsed.verses)) {
-            for (const v of parsed.verses) {
-              if (typeof v.verseNumber === 'number') {
-                aiVersesMap.set(v.verseNumber, v);
-              }
+        if (parsed && Array.isArray(parsed.verses)) {
+          for (const v of parsed.verses) {
+            if (typeof v.verseNumber === 'number') {
+              aiVersesMap.set(v.verseNumber, v);
             }
-          } else if (Array.isArray(parsed)) {
-            for (const v of parsed) {
-              if (typeof v.verseNumber === 'number') {
-                aiVersesMap.set(v.verseNumber, v);
-              }
+          }
+        } else if (Array.isArray(parsed)) {
+          for (const v of parsed) {
+            if (typeof v.verseNumber === 'number') {
+              aiVersesMap.set(v.verseNumber, v);
             }
           }
         }

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
+import { callAiGenerate } from './data/aiClient';
 import { 
   ArrowLeft, 
   BookOpen, 
@@ -180,18 +181,13 @@ export default function App() {
     setTestResult(null);
 
     try {
-      const res = await fetch('/api/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: 'سؤال تجريبي سريع: ما الحكمة من تدبر القرآن الكريم في جملة واحدة؟',
-          provider: 'google',
-          googleKey: keyToTest
-        })
+      const res = await callAiGenerate({
+        query: 'سؤال تجريبي سريع: ما الحكمة من تدبر القرآن الكريم في جملة واحدة؟',
+        provider: 'google',
+        googleKey: keyToTest
       });
 
-      const data = await res.json();
-      if (res.ok && data.text) {
+      if (res.ok && res.text) {
         setTestResult({
           success: true,
           message: '✓ تم التحقق بنجاح فائق! مفتاح Google Gemini متصل وصالح، ومحرك التدبر الذكي جاهز للانطلاق 🚀.'
@@ -199,7 +195,7 @@ export default function App() {
       } else {
         setTestResult({
           success: false,
-          message: `تنبيه من Google: ${data.details || data.error || 'يرجى التأكد من نسخ المفتاح كاملاً دون فراغات وتفعيله في Google AI Studio'}`
+          message: `تنبيه من Google: ${res.error || 'يرجى التأكد من نسخ المفتاح كاملاً دون فراغات وتفعيله في Google AI Studio'}`
         });
       }
     } catch (err: any) {
